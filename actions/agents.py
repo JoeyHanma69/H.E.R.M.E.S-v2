@@ -37,13 +37,11 @@ def _draft(role: str, task: str) -> str:
     print(f"\n--- {role} draft ---\n{text}\n") 
     return f"The {role} draft is on screen for review." 
 
-def email(action, task): 
-    lines = [f"{e['start']}-{e['end']} {e['title']}" for e in EVENTS] 
-    ordered = sorted(EVENTS, key=lambda e: e["start"]) 
-    for a, b in zip(ordered, ordered[1:]):  
-        if b["start"] < a["end"]: 
-            lines.append(f"CONFLICT: {a['title']} overlaps {b['title']}") 
-    return "DEMO CALENDER\n" + "\n".join(lines)  
+def email(action, task):
+    inbox = "\n".join(f"{m['from']}: {m['subject']} - {m['body']}" for m in EMAILS)
+    if action == "draft":
+        return _draft("email", f"Inbox:\n{inbox}\n\nRequest: {task}")
+    return "DEMO INBOX\n" + inbox
 
 def calendar(action, task):
     lines = [f"{e['start']}-{e['end']} {e['title']}" for e in EVENTS]
@@ -98,7 +96,7 @@ def content(action, task):
     return _draft("content", task) 
 
 def briefing(action, task): 
-    return "\n\n".join([email("list", ""), "TASKS\n" + business("list", "")])
+    return "\n\n".join([calendar("list", ""), email("list", ""), "TASKS\n" + business("list", "")])
 
 def memory(action, task):
     from memory import memory_manager as mm
