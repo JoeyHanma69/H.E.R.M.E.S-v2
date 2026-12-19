@@ -101,12 +101,17 @@ TOOL_SPECS = [
      _obj({"date": S, "time": S, "message": S}, ["date", "time"])),
     ("actions.system_monitor", "get_system_status",
      "Get CPU, RAM, GPU, disk and temperature status.",
-     _obj({})),
+     _obj({})), 
+        ("actions.agents", "agents",
+     "Specialist agents. agent: email | calendar | research | business | finance | content | "
+     "briefing | memory. action: list | draft | add | remember | forget. 'task' is the details.",
+     _obj({"agent": S, "action": S, "task": S}, ["agent"])),
 ]
 
 # Tools that need a yes before running.
 CONFIRM = {"file_controller": {"move", "rename", "delete"},
-           "computer_settings": {"restart_computer", "shutdown_computer", "toggle_wifi"}}
+           "computer_settings": {"restart_computer", "shutdown_computer", "toggle_wifi"}, 
+                      "agents": {"remember", "forget"},}
 
 
 class Toolbox:
