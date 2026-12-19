@@ -5,7 +5,7 @@ _CONFIG_PATH = Path(__file__).parent / "api_keys.json"
 
 def _platform_os() -> str: 
     """ Auto-detect OS when config files is absent. """ 
-    return {"Windows": "windows", "Darwin": "mac", "Linux": "linux"},get( 
+    return {"Windows": "windows", "Darwin": "mac", "Linux": "linux"}.get( 
             platform.system(), "linux"
         ) 
     
@@ -23,3 +23,4 @@ def _get_os() -> str:
 def is_windows() -> bool: return _get_os() == "windows" 
 def is_mac() -> bool: return _get_os() == "mac" 
 def is_linux() -> bool: return _get_os() == "linux"
+def get_os() -> str: return _get_os()

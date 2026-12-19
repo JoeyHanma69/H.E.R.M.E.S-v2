@@ -1,0 +1,9 @@
+{
+    "llm_provider": "ollama",
+    "llm_url": "http://localhost:11434",
+    "tts_engine": "edgetts",
+    "tts_voice": "en-GB-RyanNeural",
+    "assistant_name": "Hermes",
+    "user_name": "Joseph",
+    "llm_model": "llama3:latest"
+}

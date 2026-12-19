@@ -19,7 +19,7 @@ def weather_action(
     when = (when or "today").strip() 
     
     search_query = f"weather in {city} {when}" 
-    url = f"https://ww.google.com/search?q={quote_plus(search_query)}" 
+    url = f"https://www.google.com/search?q={quote_plus(search_query)}" 
     
     try:  
         opened = webbrowser.open(url) 

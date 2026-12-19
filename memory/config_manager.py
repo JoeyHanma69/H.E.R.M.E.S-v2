@@ -97,7 +97,7 @@ def save_plugin_enabled(plugin_name: str, enabled: bool) -> None:
             data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
         except Exception: 
             data = {}  
-        plugin_cfg = data.get("plugins_enabled") 
+        plugins_cfg = data.get("plugins_enabled") 
         if not isinstance(plugins_cfg, dict): 
             plugins_cfg = {} 
         plugins_cfg[plugin_name] = enabled

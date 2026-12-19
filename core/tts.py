@@ -23,7 +23,7 @@ import sounddevice as sd
 # transformers' lazy-loader on certain versions, causing AutoModel and other
 # classes to vanish from the public namespace.  Auto-detection is reliable. 
 os.environ.setdefault("USE_TF", "0") 
-os.environ.sefdefault("TOKENIZERS+PARALLELISM", "false") 
+os.environ.setdefault("TOKENIZERS_PARALLELISM", "false") 
 
 # ---------------------------------------------------------------------------
 # Audio playback helpers
@@ -68,9 +68,9 @@ def _compress_silence(
     silent_acc = 0 
     
     for i in range(0, len(arr), frame_len): 
-        chunk = arr[1: 1 + frame_len] 
+        chunk = arr[i: i + frame_len] 
         if np.sqrt(np.mean(chunk ** 2) + 1e-12) < threshold: 
-            silent_accc += len(chunk) 
+            silent_acc += len(chunk) 
             if silent_acc <= max_samp: 
                 out.append(chunk) 
         else: 
@@ -120,7 +120,7 @@ class EdgeTTSEngine:
         
     async def _synth(self, text: str) -> bytes: 
         import edge_tts 
-        comm = edge_tts.Communicte(text, self.voice) 
+        comm = edge_tts.Communicate(text, self.voice) 
         buf = bytearray() 
         async for chunk in comm.stream(): 
             if chunk["type"] == "audio": 
