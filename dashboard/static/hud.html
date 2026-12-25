@@ -183,7 +183,7 @@
       <div class="counter idle"><b id="c-idle">0</b><span>IDLE</span></div>
       <div class="counter all"><b id="c-all">0</b><span>AGENTS</span></div>
     </div>
-    <button id="voice" type="button" title="Butler voice">🎩 VOICE OFF</button>
+    <button id="voice" type="button" title="Voice activation">🎙 VOICE OFF</button>
     <a class="nav" href="/">← CONSOLE</a>
   </header>
 
@@ -332,15 +332,18 @@
     });
   }
 
-  // ── butler voice ────────────────────────────────────────────────────────
-  // Speaks fixed phrases only. Agent names come from the AGENTS whitelist; log
-  // text (LLM output) is never read aloud. Off by default: browsers refuse to
-  // play audio until the user clicks something on the page.
+  // ── butler voice + voice activation ─────────────────────────────────────
+  // Output: speaks fixed phrases only (agent names come from the AGENTS
+  // whitelist; log text from the LLM is never read aloud).
+  // Input: listens for the wake word "Jarvis", then sends what you say next to
+  // /api/command. Browsers refuse to play audio until the page has been
+  // clicked once, so the first click anywhere arms the voice.
   const butler = (() => {
     const ADDRESS = 'sir';                     // change to taste: "madam", "Mr Smith"…
     const synth   = 'speechSynthesis' in window ? window.speechSynthesis : null;
     const btn     = $('voice');
     let on = false, voice = null, greeted = false, lastBlock = 0, lastWarned = false;
+    let wantListen = false, blocked = false, userOff = false, awakeUntil = 0, mutedUntil = 0;
     const lastBusy = {};                       // agent → time of last "on it" line
 
     const pick = (a) => a[Math.floor(Math.random() * a.length)];
@@ -360,6 +363,11 @@
       hello: () => `Good ${part()}, ${ADDRESS}. All systems are at your disposal.`,
       lost:  () => `I seem to have lost the connection, ${ADDRESS}. I shall keep trying.`,
       back:  () => `The connection is restored, ${ADDRESS}.`,
+      yes:   () => `Yes, ${ADDRESS}?`,
+      ack:   () => pick([`Very good, ${ADDRESS}. I have passed that along.`,
+                         `Consider it done, ${ADDRESS}. The request is on its way.`]),
+      fail:  () => `I am afraid I could not deliver that, ${ADDRESS}.`,
+      quiet: () => `Very good, ${ADDRESS}. I shall be quiet.`,
     };
 
     function chooseVoice() {
@@ -380,33 +388,103 @@
       const u = new SpeechSynthesisUtterance(text);
       if (voice) { u.voice = voice; u.lang = voice.lang; } else { u.lang = 'en-GB'; }
       u.rate = 0.92; u.pitch = 0.85;
+      u.onend = () => { mutedUntil = Date.now() + 700; };   // don't hear our own voice
       synth.speak(u);
       addEvent('butler', '“' + text + '”', false);
       return true;
     }
 
-    function toggle() {
-      on = !on;
-      btn.classList.toggle('on', on);
-      btn.textContent = on ? '🎩 VOICE ON' : '🎩 VOICE OFF';
-      if (!on) { synth.cancel(); return; }
+    // ── wake word: "Jarvis, …" ────────────────────────────────────────────
+    const SR   = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const WAKE = /\b(jarvis|jarvas|jarvus)\b[\s,.:;!?-]*/i;
+    let rec = null, listening = false;
+
+    function render() {
+      btn.classList.toggle('on', on || listening);
+      btn.textContent = blocked ? '🎙 MIC BLOCKED'
+        : listening ? '🎙 SAY “JARVIS”'
+        : on ? '🎩 VOICE ON' : '🎙 VOICE OFF';
+    }
+
+    function startListening() {
+      if (!SR || rec || blocked || DEMO) return;
+      rec = new SR();
+      rec.continuous = true; rec.interimResults = false; rec.lang = 'en-GB';
+      rec.onstart  = () => { listening = true; render(); };
+      rec.onresult = (e) => {
+        for (let i = e.resultIndex; i < e.results.length; i++)
+          if (e.results[i].isFinal) heard(e.results[i][0].transcript.trim());
+      };
+      rec.onerror  = (e) => {
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+          blocked = true;
+          addEvent('sys', 'Microphone access was refused — voice activation is off.', false);
+        }
+      };
+      rec.onend    = () => {          // Chrome ends the session after silence: restart it
+        listening = false; rec = null; render();
+        if (wantListen && !blocked) setTimeout(startListening, 300);
+      };
+      try { rec.start(); } catch { rec = null; }
+    }
+    function stopListening() { wantListen = false; if (rec) { try { rec.stop(); } catch {} } }
+
+    function heard(text) {
+      if (!text || Date.now() < mutedUntil || (synth && synth.speaking)) return;
+      const m = text.match(WAKE);
+      let cmd;
+      if (m)                           cmd = text.slice(m.index + m[0].length).trim();
+      else if (Date.now() < awakeUntil) cmd = text;      // follow-up after "Yes, sir?"
+      else return;                                       // not addressed to us
+      if (!cmd) { awakeUntil = Date.now() + 8000; say(LINES.yes(), true); return; }
+      awakeUntil = 0;
+      runCommand(cmd);
+    }
+
+    function runCommand(cmd) {
+      if (/^(stop listening|be quiet|go to sleep|mute|voice off)\b/i.test(cmd)) {
+        say(LINES.quiet(), true); setTimeout(disable, 2500); return;
+      }
+      addEvent('user', '“' + cmd + '”', false);                // textContent only
+      fetch('/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ text: cmd }) })
+        .then(r => say(r.ok ? LINES.ack() : LINES.fail(), true))
+        .catch(() => say(LINES.fail(), true));
+    }
+
+    function enable() {
+      on = true; userOff = false; wantListen = true;
       const british = chooseVoice();
       if (!british && !lastWarned) {
         lastWarned = true;
         addEvent('sys', 'No British English voice is installed' +
                  (voice ? ` — using "${voice.name}" instead.` : ' — using the browser default.'), false);
       }
-      btn.title = voice ? 'Voice: ' + voice.name : 'Butler voice';
+      btn.title = voice ? 'Voice: ' + voice.name : 'Voice activation';
+      render();
       // spoken inside the click so the browser allows it
       say(connected ? LINES.hello() : `Voice enabled, ${ADDRESS}. Awaiting the connection.`, true);
       if (connected) greeted = true;
+      if (!SR) addEvent('sys', 'This browser has no speech recognition — voice output only. Try Chrome or Edge.', false);
+      startListening();
+    }
+    function disable() {
+      on = false; userOff = true; stopListening(); synth.cancel(); render();
     }
 
     let connected = false;
-    if (!synth) { btn.disabled = true; btn.textContent = '🎩 NO VOICE'; }
+    if (!synth) { btn.disabled = true; btn.textContent = '🎙 NO VOICE'; }
     else {
-      btn.addEventListener('click', toggle);
+      btn.addEventListener('click', () => (on ? disable() : enable()));
       synth.onvoiceschanged = () => { if (on) { chooseVoice(); btn.title = voice ? 'Voice: ' + voice.name : ''; } };
+      // Voice activation: no button needed. Listening starts on load (the browser
+      // asks for the mic once); the first click anywhere arms spoken replies.
+      if (!DEMO) { wantListen = true; startListening(); }
+      addEventListener('pointerdown', (e) => {
+        if (e.target.closest && e.target.closest('#voice')) return;   // the button handles itself
+        if (!on && !userOff) enable();
+      }, { once: true, capture: true });
+      addEventListener('keydown', () => { if (!on && !userOff) enable(); }, { once: true, capture: true });
     }
 
     return {
