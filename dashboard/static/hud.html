@@ -248,10 +248,6 @@
   const params = new URLSearchParams(location.search);
   const DEMO   = params.get('demo') === '1';
 
-  // ── auth (same scheme as the console page) ──────────────────────────────
-  const token = sessionStorage.getItem('hermes_token');
-  if (!token && !DEMO) { location.replace('/login'); return; }
-
   // ── state ───────────────────────────────────────────────────────────────
   const $ = (id) => document.getElementById(id);
   const state = {};                     // name → {state, task, runs, last}
@@ -484,12 +480,11 @@
   let retry = 0;
   function connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    const ws = new WebSocket(`${proto}://${location.host}/ws?token=${encodeURIComponent(token)}`);
+    const ws = new WebSocket(`${proto}://${location.host}/ws`);
     ws.onopen    = () => { retry = 0; setConn(true); };
     ws.onmessage = (e) => { try { onMsg(JSON.parse(e.data)); } catch {} };
-    ws.onclose   = (e) => {
+    ws.onclose   = () => {
       setConn(false);
-      if (e.code === 4001) { sessionStorage.removeItem('hermes_token'); location.replace('/login'); return; }
       setTimeout(connect, Math.min(15000, 1000 * 2 ** retry++));
     };
   }
