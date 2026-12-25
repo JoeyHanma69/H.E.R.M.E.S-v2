@@ -108,16 +108,47 @@ def memory(action, task):
     return "\n".join(f"{k}: {v['value']}" for k, v in notes.items()) or "Nothing stored."
 
 
+# Allowlist: anything not listed here is refused, whatever the model says.
+ALLOWED = {"email": {"list", "draft"}, "calendar": {"list"}, "research": {"list", "search"},
+           "business": {"list", "add"}, "finance": {"list"}, "content": {"list", "draft"},
+           "briefing": {"list"}, "memory": {"list", "remember", "forget"}}
+
 AGENTS = {f.__name__: f for f in
           (email, calendar, research, business, finance, content, briefing, memory)}
+
+# Optional status listener (the dashboard HUD registers one). Signature:
+# listener(name: str, state: "busy" | "idle", task: str). Never allowed to break an agent.
+_listener = None
+
+
+def set_listener(fn) -> None:
+    global _listener
+    _listener = fn
+
+
+def _emit(name: str, state: str, task: str = "") -> None:
+    if _listener:
+        try:
+            _listener(name, state, task[:120])
+        except Exception:
+            pass
 
 
 def agents(args: dict) -> str:
     name = str(args.get("agent", "")).lower()
+    name = {"tasks": "business", "task": "business", "expenses": "finance",
+            "inbox": "email", "emails": "email", "schedule": "calendar"}.get(name, name)
     action = str(args.get("action", "list")).lower()
     blocked = guardian(action)
     if blocked:
         return blocked
     if name not in AGENTS:
         return f"No such agent. Choose from: {', '.join(AGENTS)}."
-    return AGENTS[name](action, str(args.get("task", "")))
+    if action not in ALLOWED[name]:
+        return f"Guardian: {name} only supports {', '.join(sorted(ALLOWED[name]))}. Nothing was sent or changed."
+    task = str(args.get("task", ""))
+    _emit(name, "busy", task or action)
+    try:
+        return AGENTS[name](action, task)
+    finally:
+        _emit(name, "idle", "Done.")

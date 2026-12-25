@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>J.A.R.V.I.S — Command HUD</title>
+<style>
+  :root {
+    --bg:     #040a14;
+    --panel:  rgba(10, 28, 46, .72);
+    --cyan:   #3be8ff;
+    --cyan-d: #1c6f80;
+    --amber:  #ffb02e;
+    --red:    #ff4d5e;
+    --green:  #5dff9a;
+    --text:   #cfe9f2;
+    --dim:    #6d8b99;
+    --mono:   ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: var(--bg); color: var(--text);
+               font-family: var(--mono); font-size: 13px; overflow: hidden; }
+
+  /* ── backdrop: rotating rings + scanlines ─────────────────────────────── */
+  #bg { position: fixed; inset: 0; z-index: 0; display: grid; place-items: center; pointer-events: none; }
+  #bg svg { width: min(120vh, 120vw); height: min(120vh, 120vw); opacity: .35; }
+  #bg .r1 { transform-origin: 50% 50%; animation: spin 90s linear infinite; }
+  #bg .r2 { transform-origin: 50% 50%; animation: spin 140s linear infinite reverse; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  body::after { content: ""; position: fixed; inset: 0; z-index: 5; pointer-events: none;
+    background: repeating-linear-gradient(0deg, rgba(0,0,0,.14) 0 1px, transparent 1px 3px); }
+
+  /* ── frame ────────────────────────────────────────────────────────────── */
+  #app { position: relative; z-index: 1; height: 100%; display: grid;
+         grid-template-rows: auto 1fr auto; gap: 10px; padding: 10px 14px; }
+
+  header { display: flex; align-items: center; gap: 18px;
+           border-bottom: 1px solid var(--cyan-d); padding-bottom: 8px; }
+  .logo { color: var(--cyan); font-weight: 700; letter-spacing: .35em; font-size: 15px;
+          text-shadow: 0 0 10px rgba(59,232,255,.6); }
+  .badge { padding: 2px 8px; border: 1px solid var(--amber); color: var(--amber);
+           letter-spacing: .15em; font-size: 11px; }
+  .badge.live { border-color: var(--green); color: var(--green); }
+  .badge.off  { border-color: var(--red);   color: var(--red); }
+  #clock { color: var(--cyan); font-size: 18px; letter-spacing: .12em; }
+  .spacer { flex: 1; }
+  .counters { display: flex; gap: 22px; }
+  .counter { text-align: center; }
+  .counter b { display: block; font-size: 22px; line-height: 1; }
+  .counter span { font-size: 9px; letter-spacing: .25em; color: var(--dim); }
+  .counter.busy b { color: var(--amber); text-shadow: 0 0 8px rgba(255,176,46,.6); }
+  .counter.wait b { color: var(--cyan); }
+  .counter.idle b { color: var(--text); }
+  .counter.all  b { color: var(--amber); }
+  a.nav { color: var(--dim); text-decoration: none; font-size: 11px; letter-spacing: .15em; }
+  a.nav:hover { color: var(--cyan); }
+
+  main { display: grid; grid-template-columns: 230px 1fr 270px; gap: 12px; min-height: 0; }
+
+  /* ── panels w/ corner brackets ────────────────────────────────────────── */
+  .panel { position: relative; background: var(--panel); padding: 12px;
+           border: 1px solid rgba(59,232,255,.18); backdrop-filter: blur(3px); min-height: 0; }
+  .panel::before, .panel::after { content: ""; position: absolute; width: 14px; height: 14px;
+           border: 2px solid var(--cyan); opacity: .8; }
+  .panel::before { top: -1px; left: -1px; border-right: 0; border-bottom: 0; }
+  .panel::after  { bottom: -1px; right: -1px; border-left: 0; border-top: 0; }
+  .panel h3 { font-size: 11px; letter-spacing: .28em; color: var(--cyan); font-weight: 600;
+              margin-bottom: 10px; }
+  .col { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+
+  /* ── ring gauge ───────────────────────────────────────────────────────── */
+  .ring { position: relative; width: 120px; height: 120px; margin: 4px auto 8px; }
+  .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .ring circle { fill: none; stroke-width: 8; }
+  .ring .track { stroke: rgba(59,232,255,.12); }
+  .ring .bar   { stroke: var(--amber); stroke-linecap: round;
+                 transition: stroke-dashoffset .6s ease; filter: drop-shadow(0 0 5px rgba(255,176,46,.7)); }
+  .ring .val { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; }
+  .ring .val b { font-size: 24px; color: #fff; display: block; }
+  .ring .val span { font-size: 9px; letter-spacing: .25em; color: var(--dim); }
+
+  .stat { display: flex; justify-content: space-between; align-items: baseline;
+          padding: 5px 0; border-bottom: 1px dashed rgba(59,232,255,.12); }
+  .stat span { color: var(--dim); font-size: 11px; letter-spacing: .12em; }
+  .stat b { font-size: 16px; color: #fff; }
+  .stat b.warn { color: var(--red); }
+  .bigcount { font-size: 28px; color: #fff; letter-spacing: .04em; margin: 2px 0 6px; }
+  .meter { height: 6px; background: rgba(59,232,255,.12); margin: 4px 0 8px; }
+  .meter i { display: block; height: 100%; width: 0; background: var(--cyan);
+             box-shadow: 0 0 8px var(--cyan); transition: width .6s ease; }
+  .meter.amber i { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
+
+  /* ── agent cards ──────────────────────────────────────────────────────── */
+  #agents { display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+            gap: 12px; align-content: start; overflow-y: auto; padding: 4px; }
+  .card { position: relative; padding: 11px 12px 10px; background: rgba(8, 24, 40, .85);
+          border: 1px solid var(--cyan-d); transition: border-color .3s, box-shadow .3s; }
+  .card .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+  .card .name { font-weight: 700; letter-spacing: .14em; color: var(--text); font-size: 12px; }
+  .tag { font-size: 9px; letter-spacing: .2em; padding: 1px 6px; border: 1px solid currentColor; }
+  .card .role { color: var(--dim); font-size: 10px; letter-spacing: .1em; margin-bottom: 8px; }
+  .card .task { min-height: 30px; font-size: 11px; color: var(--text); line-height: 1.35;
+                overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .card .foot { display: flex; align-items: center; gap: 10px; margin-top: 8px; color: var(--dim); font-size: 10px; }
+  .mini { width: 26px; height: 26px; }
+  .mini circle { fill: none; stroke-width: 4; }
+  .mini .t { stroke: rgba(59,232,255,.15); }
+  .mini .b { stroke: var(--cyan); stroke-dasharray: 40 100; stroke-linecap: round; }
+
+  .card.idle .tag     { color: var(--dim); }
+  .card.waiting       { border-color: var(--cyan); }
+  .card.waiting .tag  { color: var(--cyan); }
+  .card.busy { border-color: var(--amber);
+               box-shadow: 0 0 18px rgba(255,176,46,.35), inset 0 0 22px rgba(255,176,46,.08);
+               animation: pulse 2s ease-in-out infinite; }
+  .card.busy .tag { color: var(--amber); }
+  .card.busy .mini .b { stroke: var(--amber); transform-origin: 50% 50%; animation: spin 1.1s linear infinite; }
+  .card.waiting .mini .b { animation: spin 3s linear infinite; transform-origin: 50% 50%; }
+  @keyframes pulse { 50% { box-shadow: 0 0 28px rgba(255,176,46,.55), inset 0 0 26px rgba(255,176,46,.12); } }
+
+  /* ── feed ─────────────────────────────────────────────────────────────── */
+  #feed { overflow-y: auto; height: calc(100% - 26px); display: flex; flex-direction: column; gap: 6px; }
+  .ev { border-left: 2px solid var(--cyan-d); padding: 2px 0 2px 8px; font-size: 11px; line-height: 1.35; }
+  .ev time { color: var(--dim); margin-right: 6px; }
+  .ev.hermes { border-color: var(--cyan); }
+  .ev.user   { border-color: var(--amber); }
+  .ev.sys    { border-color: var(--dim); color: var(--dim); }
+  .ev.block  { border-color: var(--red); color: var(--red); }
+  .empty { color: var(--dim); font-size: 11px; padding: 6px 2px; }
+
+  /* ── ticker ───────────────────────────────────────────────────────────── */
+  footer { border-top: 1px solid var(--cyan-d); padding-top: 6px; overflow: hidden; white-space: nowrap;
+           font-size: 11px; color: var(--dim); }
+  #ticker { display: inline-block; padding-left: 100%; animation: tick 40s linear infinite; }
+  #ticker span { margin-right: 46px; }
+  #ticker span b { color: var(--cyan); font-weight: 600; }
+  @keyframes tick { to { transform: translateX(-100%); } }
+
+  /* scrollbars */
+  ::-webkit-scrollbar { width: 6px; } ::-webkit-scrollbar-thumb { background: var(--cyan-d); }
+
+  @media (max-width: 1000px) {
+    html, body { overflow: auto; }
+    #app { height: auto; }
+    main { grid-template-columns: 1fr; }
+    header { flex-wrap: wrap; }
+    #feed { max-height: 260px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #bg .r1, #bg .r2, .card.busy, .card .mini .b, #ticker { animation: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<div id="bg" aria-hidden="true">
+  <svg viewBox="0 0 800 800" fill="none" stroke="#3be8ff" stroke-width="1">
+    <circle cx="400" cy="400" r="380" stroke-opacity=".35"/>
+    <circle cx="400" cy="400" r="300" stroke-opacity=".25"/>
+    <g class="r1" stroke-dasharray="6 14"><circle cx="400" cy="400" r="340"/></g>
+    <g class="r2" stroke-dasharray="40 24 6 24"><circle cx="400" cy="400" r="260" stroke-width="2" stroke-opacity=".6"/></g>
+    <circle cx="400" cy="400" r="180" stroke-opacity=".2"/>
+    <path d="M400 20 V80 M400 720 V780 M20 400 H80 M720 400 H780" stroke-opacity=".6"/>
+  </svg>
+</div>
+
+<div id="app">
+  <header>
+    <div class="logo">J.A.R.V.I.S</div>
+    <div id="conn" class="badge off">OFFLINE</div>
+    <div id="demo" class="badge" style="display:none">DEMO DATA</div>
+    <div id="clock">--:--:--</div>
+    <div class="spacer"></div>
+    <div class="counters">
+      <div class="counter busy"><b id="c-busy">0</b><span>BUSY</span></div>
+      <div class="counter wait"><b id="c-wait">0</b><span>WAITING</span></div>
+      <div class="counter idle"><b id="c-idle">0</b><span>IDLE</span></div>
+      <div class="counter all"><b id="c-all">0</b><span>AGENTS</span></div>
+    </div>
+    <a class="nav" href="/">← CONSOLE</a>
+  </header>
+
+  <main>
+    <!-- left: system -->
+    <div class="col">
+      <section class="panel">
+        <h3>SYSTEM LOAD</h3>
+        <div class="ring">
+          <svg viewBox="0 0 100 100">
+            <circle class="track" cx="50" cy="50" r="42"/>
+            <circle class="bar" id="load-bar" cx="50" cy="50" r="42"
+                    stroke-dasharray="263.9" stroke-dashoffset="263.9"/>
+          </svg>
+          <div class="val"><div><b id="load-pct">0%</b><span>AGENTS BUSY</span></div></div>
+        </div>
+        <div class="stat"><span>STATUS</span><b id="s-state">—</b></div>
+        <div class="stat"><span>UPTIME</span><b id="s-up">00:00:00</b></div>
+      </section>
+
+      <section class="panel">
+        <h3>ACTIVITY · THIS SESSION</h3>
+        <div class="bigcount" id="s-runs">0</div>
+        <div class="meter"><i id="m-runs"></i></div>
+        <div class="stat"><span>MESSAGES</span><b id="s-msgs">0</b></div>
+        <div class="stat"><span>GUARDIAN BLOCKS</span><b id="s-blocks">0</b></div>
+        <div class="stat"><span>LAST EVENT</span><b id="s-last" style="font-size:12px">—</b></div>
+      </section>
+    </div>
+
+    <!-- center: agents -->
+    <section class="panel" style="display:flex;flex-direction:column">
+      <h3>AGENT GRID</h3>
+      <div id="agents"></div>
+    </section>
+
+    <!-- right: feed -->
+    <section class="panel">
+      <h3>LIVE FEED</h3>
+      <div id="feed"><div class="empty" id="feed-empty">Waiting for events…</div></div>
+    </section>
+  </main>
+
+  <footer><div id="ticker"><span>J.A.R.V.I.S — standing by</span></div></footer>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  // ── config ──────────────────────────────────────────────────────────────
+  const AGENTS = [
+    ['email',    'INBOX · DRAFTS'],
+    ['calendar', 'SCHEDULE · CONFLICTS'],
+    ['research', 'WEB RESEARCH'],
+    ['business', 'TASKS'],
+    ['finance',  'EXPENSE TOTALS'],
+    ['content',  'WRITING DRAFTS'],
+    ['briefing', 'DAILY BRIEFING'],
+    ['memory',   'LONG-TERM NOTES'],
+  ];
+  const params = new URLSearchParams(location.search);
+  const DEMO   = params.get('demo') === '1';
+
+  // ── auth (same scheme as the console page) ──────────────────────────────
+  const token = sessionStorage.getItem('hermes_token');
+  if (!token && !DEMO) { location.replace('/login'); return; }
+
+  // ── state ───────────────────────────────────────────────────────────────
+  const $ = (id) => document.getElementById(id);
+  const state = {};                     // name → {state, task, runs, last}
+  AGENTS.forEach(([n]) => state[n] = { state: 'idle', task: '', runs: 0, last: null });
+  let runs = 0, msgs = 0, blocks = 0;
+  const started = Date.now();
+  const tickerItems = [];
+
+  // ── build agent cards once ──────────────────────────────────────────────
+  const grid = $('agents');
+  const cards = {};
+  AGENTS.forEach(([name, role]) => {
+    const el = document.createElement('div');
+    el.className = 'card idle';
+    el.innerHTML =
+      '<div class="top"><span class="name"></span><span class="tag">IDLE</span></div>' +
+      '<div class="role"></div><div class="task"></div>' +
+      '<div class="foot"><svg class="mini" viewBox="0 0 40 40"><circle class="t" cx="20" cy="20" r="15"/>' +
+      '<circle class="b" cx="20" cy="20" r="15"/></svg><span class="runs"></span><span class="last"></span></div>';
+    el.querySelector('.name').textContent = name.toUpperCase() + '-AGENT';
+    el.querySelector('.role').textContent = role;
+    grid.appendChild(el);
+    cards[name] = {
+      el, tag: el.querySelector('.tag'), task: el.querySelector('.task'),
+      runs: el.querySelector('.runs'), last: el.querySelector('.last'),
+    };
+  });
+
+  const pad = (n) => String(n).padStart(2, '0');
+  const hms = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+
+  function render(name) {
+    const s = state[name], c = cards[name];
+    c.el.className = 'card ' + s.state;
+    c.tag.textContent = s.state.toUpperCase();
+    c.task.textContent = s.task || (s.state === 'idle' ? 'Standing by.' : '');
+    c.runs.textContent = `RUNS ${s.runs}`;
+    c.last.textContent = s.last ? hms(s.last) : '';
+    summary();
+  }
+  AGENTS.forEach(([n]) => render(n));
+
+  function summary() {
+    const v = Object.values(state);
+    const busy = v.filter(a => a.state === 'busy').length;
+    const wait = v.filter(a => a.state === 'waiting').length;
+    $('c-busy').textContent = busy;
+    $('c-wait').textContent = wait;
+    $('c-idle').textContent = v.length - busy - wait;
+    $('c-all').textContent  = v.length;
+    const pct = Math.round(busy / v.length * 100);
+    $('load-pct').textContent = pct + '%';
+    $('load-bar').style.strokeDashoffset = 263.9 * (1 - pct / 100);
+    $('s-runs').textContent = runs;
+    $('m-runs').style.width = Math.min(100, runs * 4) + '%';
+    $('s-msgs').textContent = msgs;
+    const b = $('s-blocks'); b.textContent = blocks; b.className = blocks ? 'warn' : '';
+  }
+
+  // ── feed + ticker ───────────────────────────────────────────────────────
+  const feed = $('feed');
+  function addEvent(kind, text) {
+    $('feed-empty')?.remove();
+    const d = document.createElement('div');
+    d.className = 'ev ' + kind;
+    const t = document.createElement('time'); t.textContent = hms(new Date());
+    d.append(t, document.createTextNode(String(text).slice(0, 400)));   // textContent only — LLM output is untrusted
+    feed.prepend(d);
+    while (feed.children.length > 60) feed.lastChild.remove();
+    $('s-last').textContent = hms(new Date());
+    pushTicker(kind, text);
+  }
+  function pushTicker(kind, text) {
+    tickerItems.push([kind, String(text).slice(0, 90)]);
+    while (tickerItems.length > 8) tickerItems.shift();
+    const t = $('ticker'); t.textContent = '';
+    tickerItems.forEach(([k, x]) => {
+      const s = document.createElement('span'), b = document.createElement('b');
+      b.textContent = k.toUpperCase() + ' ';
+      s.append(b, document.createTextNode(x));
+      t.appendChild(s);
+    });
+  }
+
+  // ── message handling ────────────────────────────────────────────────────
+  function onMsg(m) {
+    switch (m.type) {
+      case 'agent': {
+        const s = state[String(m.name || '').toLowerCase()];
+        if (!s) return;
+        const st = ['busy', 'waiting', 'idle'].includes(m.state) ? m.state : 'idle';
+        if (st === 'busy' && s.state !== 'busy') { s.runs++; runs++; }
+        s.state = st; s.task = String(m.task || ''); s.last = new Date();
+        render(String(m.name).toLowerCase());
+        addEvent('agent', `${m.name} → ${st}${m.task ? ': ' + m.task : ''}`);
+        break;
+      }
+      case 'log': {
+        msgs++;
+        const txt = String(m.text || '');
+        const isBlock = /^blocked by guardian|^guardian:/i.test(txt);
+        if (isBlock) blocks++;
+        addEvent(isBlock ? 'block' : (m.speaker === 'user' ? 'user' : 'hermes'), txt);
+        summary();
+        break;
+      }
+      case 'status':
+        $('s-state').textContent = String(m.state || '—').toUpperCase();
+        break;
+      case 'sys':
+        addEvent('sys', m.text);
+        break;
+    }
+  }
+
+  // ── live connection ─────────────────────────────────────────────────────
+  const conn = $('conn');
+  function setConn(on) {
+    conn.textContent = on ? 'LIVE' : 'OFFLINE';
+    conn.className = 'badge ' + (on ? 'live' : 'off');
+  }
+  let retry = 0;
+  function connect() {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(`${proto}://${location.host}/ws?token=${encodeURIComponent(token)}`);
+    ws.onopen    = () => { retry = 0; setConn(true); };
+    ws.onmessage = (e) => { try { onMsg(JSON.parse(e.data)); } catch {} };
+    ws.onclose   = (e) => {
+      setConn(false);
+      if (e.code === 4001) { sessionStorage.removeItem('hermes_token'); location.replace('/login'); return; }
+      setTimeout(connect, Math.min(15000, 1000 * 2 ** retry++));
+    };
+  }
+
+  // ── demo mode: clearly labelled, visuals only ───────────────────────────
+  function demo() {
+    $('demo').style.display = '';
+    setConn(false); conn.textContent = 'SIMULATED'; conn.className = 'badge';
+    $('s-state').textContent = 'ACTIVE';
+    const tasks = {
+      email: 'Drafting reply: invoice 14', calendar: 'Checking for overlaps',
+      research: 'Searching: GPU prices', business: 'Adding task', finance: 'Totalling expenses.csv',
+      content: 'Drafting post', briefing: 'Compiling morning briefing', memory: 'Saving note',
+    };
+    const names = AGENTS.map(a => a[0]);
+    setInterval(() => {
+      const n = names[Math.floor(Math.random() * names.length)];
+      if (state[n].state === 'busy') {
+        onMsg({ type: 'agent', name: n, state: 'idle', task: 'Done.' });
+      } else {
+        onMsg({ type: 'agent', name: n, state: Math.random() < .2 ? 'waiting' : 'busy', task: tasks[n] });
+      }
+    }, 1300);
+    setInterval(() => onMsg({ type: 'log', speaker: 'hermes', text: 'Demo event — simulated feed line.' }), 4200);
+  }
+
+  // ── clock / uptime ──────────────────────────────────────────────────────
+  setInterval(() => {
+    $('clock').textContent = hms(new Date());
+    const s = Math.floor((Date.now() - started) / 1000);
+    $('s-up').textContent = `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`;
+  }, 1000);
+  $('clock').textContent = hms(new Date());
+
+  summary();
+  DEMO ? demo() : connect();
+})();
+</script>
+</body>
+</html>

@@ -471,6 +471,7 @@ class DashboardServer:
         self._uploads_dir                 = UPLOADS_DIR
         self._login_html                  = _read("login.html")
         self._app_html                    = _read("app.html")
+        self._hud_html                    = _read("hud.html")
         self.app                          = self._build_app()
 
     # ── one-time key management ───────────────────────────────────────────
@@ -533,6 +534,28 @@ class DashboardServer:
                 dead.add(ws)
         self._clients -= dead
 
+    async def agent_event(self, name: str, state: str, task: str = "") -> None:
+        """Tell the HUD an agent changed state. state: busy | waiting | idle."""
+        await self.broadcast({"type": "agent", "name": name,
+                              "state": state, "task": task})
+
+    def _bind_agent_events(self, loop: asyncio.AbstractEventLoop) -> None:
+        """Forward actions.agents status changes to the HUD.
+
+        agents() is synchronous and may run on any thread, so hand each event
+        to the server's event loop instead of awaiting it directly.
+        """
+        try:
+            from actions import agents as _agents
+        except Exception as e:
+            print(f"[Dashboard] Agent HUD events disabled: {e}")
+            return
+
+        def _listener(name: str, state: str, task: str) -> None:
+            asyncio.run_coroutine_threadsafe(self.agent_event(name, state, task), loop)
+
+        _agents.set_listener(_listener)
+
     # ── FastAPI app ───────────────────────────────────────────────────────
 
     def _build_app(self) -> "FastAPI":
@@ -564,6 +587,11 @@ class DashboardServer:
                     .replace("__IP__", self._ip)
                     .replace("__PORT__", str(PORT)))
             return HTMLResponse(html)
+
+        @app.get("/hud", response_class=HTMLResponse)
+        async def hud():
+            # Same client-side token auth as "/"; page redirects to /login without one.
+            return HTMLResponse(self._hud_html)
 
         @app.post("/login")
         async def login(req: Request):
@@ -858,6 +886,8 @@ class DashboardServer:
             print("[Dashboard] fastapi/uvicorn not installed — dashboard disabled.")
             print("[Dashboard] Run:  pip install fastapi 'uvicorn[standard]' cryptography")
             return
+
+        self._bind_agent_events(asyncio.get_running_loop())
 
         # Firewall setup runs in a thread — uvicorn starts immediately,
         # no waiting for UAC dialogs or subprocess timeouts.
