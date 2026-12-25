@@ -122,12 +122,6 @@
             font-family: 'Courier New', monospace; 
             font-size: 9px;
         } 
-        #reconnecting { 
-            display: none; 
-            color: var(--muted); 
-            font-size: 12px; 
-            margin-bottom: 16px;
-        }
         .hint strong {
             color: var(--text);
         }
@@ -137,8 +131,7 @@
     <div class="card" id="card">
         <div class="logo"><em>H</em></div>
         <div class="sub">Remote Access</div>
-        <p id="reconnecting">Reconnecting...</p>
-        <p class="hint">Press <strong style="color:var(--text)">Remote Control</strong> in the HERMES desktop app to get a QR code or session key.</p>
+        <p class="hint">Press <strong style="color:var(--text)">Remote Control</strong> in the HERMES desktop app to get a session key.</p>
         <div class="key-wrap">
             <input class="key-input" id="key" type="text" maxlength="6" 
             autocomplete="off" autocorrect="off" spellcheck="false" 
@@ -153,34 +146,6 @@
         </p>
     </div> 
     <script>
-        // Try auto-reconnect with stored device token (set on first QR login)
-        (async function () {
-            const devTok = localStorage.getItem('hermes_device_token');
-            if (!devTok) return;
-
-            const reconnecting = document.getElementById('reconnecting');
-            if (reconnecting) reconnecting.style.display = 'block';
-
-            try {
-                const r = await fetch('/api/device-login', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ device_token: devTok }),
-                });
-                const d = await r.json();
-                if (d.ok && d.token) {
-                    sessionStorage.setItem('hermes_key', d.key);
-                    sessionStorage.setItem('hermes_token', d.token);
-                    location.replace('/');
-                    return;
-                }
-            } catch (_) {}
-
-            // Device token rejected: server restarted, so clear it and show the normal form.
-            localStorage.removeItem('hermes_device_token');
-            if (reconnecting) reconnecting.style.display = 'none';
-        })();
-
         const inp = document.getElementById('key');
         if (inp) {
             inp.focus();

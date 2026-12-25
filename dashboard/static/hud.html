@@ -54,6 +54,11 @@
   .counter.all  b { color: var(--amber); }
   a.nav { color: var(--dim); text-decoration: none; font-size: 11px; letter-spacing: .15em; }
   a.nav:hover { color: var(--cyan); }
+  #voice { font: inherit; font-size: 11px; letter-spacing: .15em; cursor: pointer; padding: 4px 10px;
+           background: transparent; color: var(--dim); border: 1px solid var(--cyan-d); }
+  #voice:hover:not(:disabled) { color: var(--cyan); border-color: var(--cyan); }
+  #voice.on { color: #e8d9a8; border-color: #c9a85c; box-shadow: 0 0 10px rgba(201,168,92,.35); }
+  #voice:disabled { opacity: .4; cursor: not-allowed; }
 
   main { display: grid; grid-template-columns: 230px 1fr 270px; gap: 12px; min-height: 0; }
 
@@ -126,6 +131,7 @@
   .ev.user   { border-color: var(--amber); }
   .ev.sys    { border-color: var(--dim); color: var(--dim); }
   .ev.block  { border-color: var(--red); color: var(--red); }
+  .ev.butler { border-color: #c9a85c; color: #e8d9a8; font-style: italic; }
   .empty { color: var(--dim); font-size: 11px; padding: 6px 2px; }
 
   /* ── ticker ───────────────────────────────────────────────────────────── */
@@ -177,6 +183,7 @@
       <div class="counter idle"><b id="c-idle">0</b><span>IDLE</span></div>
       <div class="counter all"><b id="c-all">0</b><span>AGENTS</span></div>
     </div>
+    <button id="voice" type="button" title="Butler voice">🎩 VOICE OFF</button>
     <a class="nav" href="/">← CONSOLE</a>
   </header>
 
@@ -306,7 +313,7 @@
 
   // ── feed + ticker ───────────────────────────────────────────────────────
   const feed = $('feed');
-  function addEvent(kind, text) {
+  function addEvent(kind, text, ticker = true) {
     $('feed-empty')?.remove();
     const d = document.createElement('div');
     d.className = 'ev ' + kind;
@@ -315,7 +322,7 @@
     feed.prepend(d);
     while (feed.children.length > 60) feed.lastChild.remove();
     $('s-last').textContent = hms(new Date());
-    pushTicker(kind, text);
+    if (ticker) pushTicker(kind, text);
   }
   function pushTicker(kind, text) {
     tickerItems.push([kind, String(text).slice(0, 90)]);
@@ -329,6 +336,111 @@
     });
   }
 
+  // ── butler voice ────────────────────────────────────────────────────────
+  // Speaks fixed phrases only. Agent names come from the AGENTS whitelist; log
+  // text (LLM output) is never read aloud. Off by default: browsers refuse to
+  // play audio until the user clicks something on the page.
+  const butler = (() => {
+    const ADDRESS = 'sir';                     // change to taste: "madam", "Mr Smith"…
+    const synth   = 'speechSynthesis' in window ? window.speechSynthesis : null;
+    const btn     = $('voice');
+    let on = false, voice = null, greeted = false, lastBlock = 0, lastWarned = false;
+    const lastBusy = {};                       // agent → time of last "on it" line
+
+    const pick = (a) => a[Math.floor(Math.random() * a.length)];
+    const part = () => { const h = new Date().getHours();
+      return h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening'; };
+
+    const LINES = {
+      busy: (a) => pick([
+        `Very good, ${ADDRESS}. The ${a} agent is on it.`,
+        `Right away, ${ADDRESS}. I have set the ${a} agent to work.`,
+        `The ${a} agent is attending to it now, ${ADDRESS}.`]),
+      done: (a) => pick([
+        `The ${a} agent has finished, ${ADDRESS}.`,
+        `All done on the ${a} front, ${ADDRESS}.`]),
+      waiting: (a) => `The ${a} agent requires your attention, ${ADDRESS}.`,
+      block: () => `I am afraid I cannot permit that, ${ADDRESS}. Payments, trades and sending remain disabled.`,
+      hello: () => `Good ${part()}, ${ADDRESS}. All systems are at your disposal.`,
+      lost:  () => `I seem to have lost the connection, ${ADDRESS}. I shall keep trying.`,
+      back:  () => `The connection is restored, ${ADDRESS}.`,
+    };
+
+    function chooseVoice() {
+      const all = synth.getVoices();
+      const gb  = all.filter(v => /^en[-_]GB/i.test(v.lang));
+      const male = gb.find(v => /george|ryan|daniel|arthur|oliver|thomas|alfie|male/i.test(v.name)
+                              && !/female/i.test(v.name));
+      voice = male || gb[0] || all.find(v => /^en/i.test(v.lang)) || null;
+      return gb.length > 0;
+    }
+
+    function say(text, urgent = false) {
+      if (!on || !synth) return false;
+      if (synth.speaking || synth.pending) {
+        if (!urgent) return false;             // never queue up a backlog of chatter
+        synth.cancel();
+      }
+      const u = new SpeechSynthesisUtterance(text);
+      if (voice) { u.voice = voice; u.lang = voice.lang; } else { u.lang = 'en-GB'; }
+      u.rate = 0.92; u.pitch = 0.85;
+      synth.speak(u);
+      addEvent('butler', '“' + text + '”', false);
+      return true;
+    }
+
+    function toggle() {
+      on = !on;
+      btn.classList.toggle('on', on);
+      btn.textContent = on ? '🎩 VOICE ON' : '🎩 VOICE OFF';
+      if (!on) { synth.cancel(); return; }
+      const british = chooseVoice();
+      if (!british && !lastWarned) {
+        lastWarned = true;
+        addEvent('sys', 'No British English voice is installed' +
+                 (voice ? ` — using "${voice.name}" instead.` : ' — using the browser default.'), false);
+      }
+      btn.title = voice ? 'Voice: ' + voice.name : 'Butler voice';
+      // spoken inside the click so the browser allows it
+      say(connected ? LINES.hello() : `Voice enabled, ${ADDRESS}. Awaiting the connection.`, true);
+      if (connected) greeted = true;
+    }
+
+    let connected = false;
+    if (!synth) { btn.disabled = true; btn.textContent = '🎩 NO VOICE'; }
+    else {
+      btn.addEventListener('click', toggle);
+      synth.onvoiceschanged = () => { if (on) { chooseVoice(); btn.title = voice ? 'Voice: ' + voice.name : ''; } };
+    }
+
+    return {
+      agent(name, now, prev) {
+        if (now === 'busy' && prev !== 'busy') {
+          const t = Date.now();
+          if (t - (lastBusy[name] || 0) < 10000) return;     // per-agent cooldown
+          if (say(LINES.busy(name))) lastBusy[name] = t;     // only count lines actually spoken
+        } else if (now === 'idle' && prev === 'busy' && Date.now() - (lastBusy[name] || 0) < 30000) {
+          say(LINES.done(name));
+        } else if (now === 'waiting' && prev !== 'waiting') {
+          say(LINES.waiting(name), true);
+        }
+      },
+      block() {
+        const t = Date.now();
+        if (t - lastBlock < 15000) return;
+        lastBlock = t;
+        say(LINES.block(), true);
+      },
+      conn(up) {
+        if (up === connected) return;
+        const was = connected; connected = up;
+        if (!on) return;
+        if (up) { say(greeted || was ? LINES.back() : LINES.hello(), true); greeted = true; }
+        else    { say(LINES.lost(), true); }
+      },
+    };
+  })();
+
   // ── message handling ────────────────────────────────────────────────────
   function onMsg(m) {
     switch (m.type) {
@@ -336,17 +448,19 @@
         const s = state[String(m.name || '').toLowerCase()];
         if (!s) return;
         const st = ['busy', 'waiting', 'idle'].includes(m.state) ? m.state : 'idle';
-        if (st === 'busy' && s.state !== 'busy') { s.runs++; runs++; }
+        const prev = s.state, key = String(m.name).toLowerCase();
+        if (st === 'busy' && prev !== 'busy') { s.runs++; runs++; }
         s.state = st; s.task = String(m.task || ''); s.last = new Date();
-        render(String(m.name).toLowerCase());
+        render(key);
         addEvent('agent', `${m.name} → ${st}${m.task ? ': ' + m.task : ''}`);
+        butler.agent(key, st, prev);
         break;
       }
       case 'log': {
         msgs++;
         const txt = String(m.text || '');
         const isBlock = /^blocked by guardian|^guardian:/i.test(txt);
-        if (isBlock) blocks++;
+        if (isBlock) { blocks++; butler.block(); }
         addEvent(isBlock ? 'block' : (m.speaker === 'user' ? 'user' : 'hermes'), txt);
         summary();
         break;
@@ -365,6 +479,7 @@
   function setConn(on) {
     conn.textContent = on ? 'LIVE' : 'OFFLINE';
     conn.className = 'badge ' + (on ? 'live' : 'off');
+    butler.conn(on);
   }
   let retry = 0;
   function connect() {
